@@ -1,0 +1,180 @@
+// Opens the member's own analytics page once, runs LinkedIn's own Export, and reads what is on screen.
+// No private APIs, no bot-detection workarounds. Stops on sign-in walls and security checks.
+import { chromium } from 'playwright';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+const PAGE = 'https://www.linkedin.com/analytics/creator/content/?metricType=IMPRESSIONS&timeRange=past_365_days';
+const share = join(homedir(), '.local', 'share');
+const sibling = join(share, 'linkedin-recent-activity', 'profile'); // shared with get-linkedin-recent-activity
+export const profileDir = process.env.LINKEDIN_WRAPPED_PROFILE || (existsSync(sibling) ? sibling : join(share, 'linkedin-wrapped', 'profile'));
+
+export class Stop extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+const log = message => console.error(message);
+
+function chromePath() {
+  const paths = {
+    darwin: ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'],
+    win32: ['PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA'].filter(k => process.env[k])
+      .map(k => join(process.env[k], 'Google', 'Chrome', 'Application', 'chrome.exe')),
+    linux: ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/opt/google/chrome/chrome'],
+  }[process.platform] || [];
+  const found = paths.find(existsSync);
+  if (!found) throw new Stop('chrome-missing', 'Google Chrome was not found. Install it, then run again.');
+  return found;
+}
+
+const open = () => chromium.launchPersistentContext(profileDir, {
+  channel: 'chrome', headless: false, locale: 'en-US', viewport: { width: 1280, height: 900 }, acceptDownloads: true,
+  ignoreDefaultArgs: ['--password-store=basic', '--use-mock-keychain'], // lets the saved sign-in decrypt
+});
+
+// Sign-in happens in ordinary Chrome with no automation attached. Closing the window continues the run.
+async function signIn() {
+  log('Sign in to LinkedIn in the Chrome window that just opened, then close that window. The rest is automatic.');
+  const child = spawn(chromePath(), [`--user-data-dir=${profileDir}`, '--no-first-run', '--disable-background-mode', '--new-window', 'https://www.linkedin.com/login'], { stdio: 'ignore' });
+  await new Promise((resolve, reject) => { child.once('exit', resolve); child.once('error', reject); });
+}
+
+const pathOf = page => { try { return new URL(page.url()).pathname; } catch { return ''; } };
+function guard(page) {
+  const path = pathOf(page);
+  if (/^\/(checkpoint|challenge)/.test(path)) throw new Stop('verification-required', 'LinkedIn is asking for a security check. Complete it yourself in Chrome, then run again.');
+  if (/^\/(login|uas|authwall|signup)/.test(path)) throw new Stop('sign-in-required', 'Not signed in to LinkedIn.');
+}
+
+async function exportWorkbook(page, dir) {
+  const button = page.getByRole('button', { name: 'Export', exact: true }).or(page.getByRole('link', { name: 'Export', exact: true })).first();
+  try { await button.waitFor({ timeout: 25000 }); } catch {
+    guard(page);
+    throw new Stop('layout-changed', 'The Export button was not found. The LinkedIn interface must be in English, or the page has changed.');
+  }
+  await page.getByText('Members reached', { exact: true }).first().waitFor({ timeout: 15000 }).catch(() => {});
+  // The period comes from the URL, so confirm LinkedIn applied it before trusting any figure.
+  try { await page.getByRole('button', { name: /^(past )?365 days$/i }).first().waitFor({ timeout: 10000 }); } catch {
+    throw new Stop('wrong-period', 'LinkedIn is not showing the 365-day period, so nothing was read.');
+  }
+  await page.locator('a[href*="/analytics/post-summary/"]').first().waitFor({ timeout: 15000 }).catch(() => {}); // loads last
+  const arriving = page.waitForEvent('download', { timeout: 60000 });
+  arriving.catch(() => {});
+  await button.click();
+  // LinkedIn asks "Your analytics export is being prepared. Confirm to begin downloading."
+  const confirm = page.locator('dialog[open], [role=dialog]').getByRole('button', { name: 'Confirm', exact: true });
+  await Promise.race([confirm.waitFor({ timeout: 10000 }).then(() => confirm.click()), arriving]);
+  const download = await arriving;
+  const file = join(dir, 'analytics.xlsx');
+  await download.saveAs(file);
+  return file;
+}
+
+// Runs in the page. LinkedIn's class names are generated, so this relies on labels, links and image kinds.
+function readPage() {
+  const text = document.body.innerText;
+  const number = value => Number(value.replaceAll(',', ''));
+  const after = label => { const m = text.match(new RegExp(`(?:^|\\n)${label}\\s*\\n+\\s*([\\d,]+)\\s*(?:\\n|$)`)); return m ? number(m[1]) : null; };
+  const percent = label => { const m = text.match(new RegExp(`${label}\\s*\\n+\\s*(\\d+)%`)); return m ? Number(m[1]) : null; };
+  let changePercent = null;
+  const prior = [...document.querySelectorAll('p, span')].find(e => /^vs\. prior 365 days$/.test(e.textContent.trim()));
+  const row = prior?.parentElement;
+  const change = row?.innerText.match(/([\d,.]+)%/);
+  const caret = row?.querySelector('svg[id*="caret"]')?.id || '';
+  if (change && /caret-(up|down)/.test(caret)) changePercent = number(change[1]) * (caret.includes('down') ? -1 : 1);
+  const src = image => image?.currentSrc || image?.src || null;
+  const photo = [...document.querySelectorAll('img[alt]')].find(i => i.alt.trim() && /profile-displayphoto/.test(src(i) || ''));
+  const profileLink = [...document.querySelectorAll('a[href*="/in/"]')].find(a => photo && a.innerText.trim().startsWith(photo.alt.trim()));
+  const lines = (profileLink?.innerText || '').split('\n').map(s => s.trim()).filter(Boolean);
+  const idOf = a => a.getAttribute('href').match(/activity:(\d+)/)?.[1];
+  const topPosts = [];
+  for (const link of document.querySelectorAll('a[href*="/analytics/post-summary/"]')) {
+    const id = idOf(link);
+    if (!id || topPosts.some(p => p.activityId === id)) continue;
+    let card = link;
+    while (card.parentElement && ![...card.parentElement.querySelectorAll('a[href*="/analytics/post-summary/"]')].some(a => idOf(a) !== id)) card = card.parentElement;
+    const post = card.querySelector('a[href*="/feed/update/"]');
+    const counts = link.innerText.match(/([\d,]+)\s+impressions?\D+([\d,]+)\s+engagements?/i);
+    const body = card.innerText.split(/\nFeed post\n/)[1] || post?.innerText || '';
+    topPosts.push({
+      activityId: id, url: post?.href.split('?')[0] || `https://www.linkedin.com/feed/update/urn:li:activity:${id}/`,
+      impressions: counts ? number(counts[1]) : null, engagements: counts ? number(counts[2]) : null,
+      text: body.trim(), image: src([...card.querySelectorAll('img')].find(i => /feedshare|article-cover|videocover|document-cover/.test(src(i) || ''))),
+    });
+  }
+  return {
+    name: photo?.alt.trim() || lines[0] || null, headline: lines.find((l, i) => i > 0 && l !== photo?.alt.trim()) || null, photo: src(photo), changePercent,
+    outOfNetworkPercent: percent('Out-of-network'), reactions: after('Reactions'), comments: after('Comments'), reposts: after('Reposts'),
+    saves: after('Saves'), sends: after('Sends on LinkedIn'), linkVisits: after('Visits to links in all posts'), topPosts,
+  };
+}
+
+async function saveImage(context, url, file) {
+  if (!url || !/^https:\/\/[^/]+\.licdn\.com\//.test(url)) return null;
+  try {
+    const response = await context.request.get(url, { timeout: 15000 });
+    if (!response.ok() || !/^image\//.test(response.headers()['content-type'] || '')) return null;
+    await writeFile(file, await response.body());
+    return file;
+  } catch { return null; }
+}
+
+// The analytics page only has thumbnails. Look for larger copies on the member's own profile and top post.
+async function largestImage(page, url, kind) {
+  try {
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    guard(page);
+    await page.locator('main img').first().waitFor({ timeout: 10000 });
+    await page.waitForTimeout(2500);
+    return await page.evaluate(source => {
+      const match = new RegExp(source);
+      const found = [...document.querySelectorAll('main img')].filter(i => match.test(i.currentSrc || i.src));
+      found.sort((a, b) => b.naturalWidth - a.naturalWidth);
+      return found[0] ? { url: found[0].currentSrc || found[0].src, width: found[0].naturalWidth } : null;
+    }, kind);
+  } catch (error) {
+    if (error instanceof Stop) throw error;
+    return null;
+  }
+}
+
+async function attempt(dir) {
+  const context = await open();
+  try {
+    const page = context.pages()[0] || await context.newPage();
+    await page.goto(PAGE, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    guard(page);
+    log('Signed in. Exporting your analytics…');
+    const workbook = await exportWorkbook(page, dir);
+    const data = await page.evaluate(readPage);
+    const photoThumb = await saveImage(context, data.photo, join(dir, 'photo.jpg'));
+    const topThumb = await saveImage(context, data.topPosts[0]?.image, join(dir, 'top-post.jpg'));
+    if (data.topPosts[0]?.image) {
+      const big = await largestImage(page, data.topPosts[0].url, 'feedshare|article-cover|videocover|document-cover');
+      if (big?.width > 200) await saveImage(context, big.url, join(dir, 'top-post.jpg'));
+    }
+    // The signed-in member's own profile; the name check avoids picking up anyone else's photo.
+    if (data.name) {
+      const big = await largestImage(page, 'https://www.linkedin.com/in/me/', 'profile-displayphoto');
+      const own = (await page.title().catch(() => '')).includes(data.name);
+      if (own && big?.width > 100) await saveImage(context, big.url, join(dir, 'photo.jpg'));
+    }
+    data.photo = photoThumb && 'photo.jpg';
+    data.topPosts.forEach((post, i) => { post.image = i === 0 && topThumb ? 'top-post.jpg' : null; });
+    data.capturedAt = new Date().toISOString();
+    await writeFile(join(dir, 'page.json'), JSON.stringify(data, null, 2));
+    return { workbook, data };
+  } finally { await context.close(); }
+}
+
+export async function collect(dir) {
+  await mkdir(profileDir, { recursive: true, mode: 0o700 });
+  await mkdir(dir, { recursive: true });
+  try { return await attempt(dir); } catch (error) {
+    if (error.status !== 'sign-in-required') throw error;
+    await signIn();
+    return attempt(dir);
+  }
+}
