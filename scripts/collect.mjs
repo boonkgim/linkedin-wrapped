@@ -17,6 +17,16 @@ export class Stop extends Error {
 }
 const log = message => console.error(message);
 
+const ready = join(profileDir, '.linkedin-wrapped-ready'); // written after a successful run
+
+// What this computer can do. Opens nothing.
+export function browserCheck() {
+  let chrome = true;
+  try { chromePath(); } catch { chrome = false; }
+  const desktop = process.platform !== 'linux' || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
+  return { chrome, desktop, usedBefore: existsSync(ready) };
+}
+
 function chromePath() {
   const paths = {
     darwin: ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'],
@@ -163,6 +173,7 @@ async function attempt(dir) {
     }
     data.photo = photoThumb && 'photo.jpg';
     data.topPosts.forEach((post, i) => { post.image = i === 0 && topThumb ? 'top-post.jpg' : null; });
+    await writeFile(ready, '');
     data.capturedAt = new Date().toISOString();
     await writeFile(join(dir, 'page.json'), JSON.stringify(data, null, 2));
     return { workbook, data };

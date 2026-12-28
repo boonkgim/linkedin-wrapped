@@ -24,30 +24,24 @@ A script calculates every number. Your agent only helps with the words.
 
 ## How to install
 
-Paste this into Claude Code or Codex. Your agent handles the setup and asks which route you prefer.
+Paste this into Claude Code or Codex. Your agent handles the setup and asks before touching LinkedIn.
 
 ```text
 Install this skill and make my LinkedIn Wrapped.
 https://github.com/boonkgim/linkedin-wrapped
 ```
 
-## Two ways to make it
+## How it gets your numbers
 
-| | Easy | Fast |
+Your agent checks what your computer can do and offers the simplest way.
+
+| Your setup | What happens | What you do |
 | --- | --- | --- |
-| **Best for** | Most people | People comfortable with browser automation |
-| **You do** | Download your analytics from LinkedIn | Sign in once in a separate Chrome window |
-| **First card** | Today | Today, in about 15 seconds |
-| **Leaves out** | Growth percentage and the split of reactions, comments and saves | Nothing from your analytics page |
+| Your agent can already use your Chrome | It downloads your analytics for you | Say yes |
+| Your agent can open its own Chrome window | It downloads your analytics and a few extra details | Sign in once, then close the window |
+| Neither, or you’d rather do it yourself | It opens the right LinkedIn page | Click **Export**, then **Confirm** |
 
-**Easy**
-
-1. Your agent opens the right LinkedIn page in your usual browser. Click **Export**, then **Confirm**.
-2. Tell your agent: “I’ve downloaded it. Make my Wrapped.”
-
-**Fast**
-
-Tell your agent: “Use the fast way.” When Chrome opens, sign in yourself and close that window. Keep your password and verification codes out of the chat.
+Only the second way includes your growth percentage and the split of reactions, comments and saves. Keep your password and verification codes out of the chat.
 
 ## Add more of your year
 
@@ -77,7 +71,7 @@ Files stay on your computer, including a separate Chrome sign-in profile. Anythi
 
 **Is it safe for my LinkedIn account?**
 
-The easy route never automates LinkedIn. The fast route opens your own analytics, top post and profile in a visible Chrome window and posts nothing. LinkedIn restricts automated access, so choose it at your own discretion.
+Your agent only opens your own pages and posts nothing. LinkedIn restricts automated access, so letting the agent download for you is your choice. Clicking Export yourself avoids automation altogether.
 
 **Why are reposts missing?**
 
@@ -89,7 +83,7 @@ Only from some archives. LinkedIn changed how it presents these scores in downlo
 
 **What does it need?**
 
-Google Chrome and Node.js 20 or later. Your agent can check both. The fast route also needs LinkedIn set to English.
+Google Chrome and Node.js 20 or later. Your agent can check both. Automatic downloads also need LinkedIn set to English. So far it has been tested on Linux only.
 
 [Instructions for AI agents](SKILL.md)
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { build, countReposts, parseCsv, readArchive, requireFullYear } from '../scripts/metrics.mjs';
+import { build, countReposts, parseCsv, readArchive, chooseRoute, requireFullYear, workbookAge } from '../scripts/metrics.mjs';
 import { slides } from '../scripts/render.mjs';
 
 // All fixtures are fictional.
@@ -72,6 +72,20 @@ test('unreadable repost counts stop instead of counting as zero', () => {
 test('a 7-day export is refused', () => {
   assert.throws(() => requireFullYear(book({ daily: book().daily.slice(0, 7) })), /covers 7 days/);
   assert.doesNotThrow(() => requireFullYear(book()));
+});
+
+test('the route follows what the computer can do', () => {
+  const can = { exportAgeDays: null, chrome: true, desktop: true, usedBefore: false };
+  assert.equal(chooseRoute(can), 'offer-script');
+  assert.equal(chooseRoute({ ...can, usedBefore: true }), 'script');
+  assert.equal(chooseRoute({ ...can, exportAgeDays: 1 }), 'use-export');
+  assert.equal(chooseRoute({ ...can, exportAgeDays: 90 }), 'offer-script');
+  assert.equal(chooseRoute({ ...can, desktop: false }), 'manual');
+  assert.equal(chooseRoute({ ...can, chrome: false, exportAgeDays: 1 }), 'install-chrome');
+  const now = Date.parse('2026-12-28T10:00:00Z');
+  assert.equal(workbookAge('/x/AggregateAnalytics_Ada Example_2025-12-29_2026-12-28 (1).xlsx', now), 0);
+  assert.equal(workbookAge('/x/AggregateAnalytics_Ada Example_2025-09-28_2026-09-27.xlsx', now), 92);
+  assert.equal(workbookAge(null, now), null);
 });
 
 test('the export alone still makes a complete set', () => {

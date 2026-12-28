@@ -4,15 +4,16 @@ import { spawn } from 'node:child_process';
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { collect, Stop } from './collect.mjs';
-import { build, countReposts, findArchive, findWorkbook, nameFromWorkbook, readArchive, readWorkbook, requireFullYear } from './metrics.mjs';
+import { browserCheck, collect, Stop } from './collect.mjs';
+import { build, chooseRoute, countReposts, findArchive, findWorkbook, nameFromWorkbook, readArchive, readWorkbook, requireFullYear, workbookAge } from './metrics.mjs';
 import { render } from './render.mjs';
 
-const { values: o } = parseArgs({ options: { out: { type: 'string' }, xlsx: { type: 'string' }, 'no-browser': { type: 'boolean' }, open: { type: 'string' }, photo: { type: 'string' }, archive: { type: 'string' }, posts: { type: 'string' }, 'no-archive': { type: 'boolean' }, 'render-only': { type: 'boolean' }, reuse: { type: 'boolean' }, help: { type: 'boolean' } } });
+const { values: o } = parseArgs({ options: { out: { type: 'string' }, xlsx: { type: 'string' }, 'no-browser': { type: 'boolean' }, open: { type: 'string' }, check: { type: 'boolean' }, photo: { type: 'string' }, archive: { type: 'string' }, posts: { type: 'string' }, 'no-archive': { type: 'boolean' }, 'render-only': { type: 'boolean' }, reuse: { type: 'boolean' }, help: { type: 'boolean' } } });
 if (o.help) {
   console.log(`node wrap.mjs [options]
   (none)            sign in if needed, download analytics, calculate, render
   --out DIR         output folder (default ./linkedin-wrapped-output)
+  --check           report which route suits this computer; opens nothing
   --open PAGE       open a LinkedIn page in your usual browser, then stop: analytics or archive
   --no-browser      never open LinkedIn; use the newest AggregateAnalytics_*.xlsx in Downloads
   --xlsx FILE       the same, with a file you name
@@ -22,6 +23,11 @@ if (o.help) {
   --no-archive      ignore any archive
   --reuse           recalculate from the last download
   --render-only     redraw after editing story.json`);
+  process.exit(0);
+}
+if (o.check) {
+  const file = await findWorkbook(), facts = { export: file, exportAgeDays: workbookAge(file), archive: await findArchive(), ...browserCheck() };
+  console.log(JSON.stringify({ route: chooseRoute(facts), ...facts }, null, 2));
   process.exit(0);
 }
 // Hands the address to the operating system, exactly like clicking a link. Nothing is automated.
@@ -67,6 +73,6 @@ try {
   }
   console.log(JSON.stringify({ status: 'done', folder: dir, ...await render(dir) }, null, 2));
 } catch (error) {
-  console.log(JSON.stringify({ status: error instanceof Stop ? error.status : 'failed', message: error.message.split('\n')[0] }, null, 2));
+  console.log(JSON.stringify({ status: error instanceof Stop ? error.status : 'failed', message: error.message.split('\n')[0], ...(!o.xlsx && !o['no-browser'] && !o.reuse && !o['render-only'] && error.status !== 'verification-required' && error.status !== 'chrome-missing' ? { next: 'Use the manual route: --open analytics, then --no-browser.' } : {}) }, null, 2));
   process.exitCode = error.status === 'sign-in-required' ? 2 : 1;
 }

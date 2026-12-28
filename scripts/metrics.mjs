@@ -80,6 +80,17 @@ export async function findWorkbook(folder = join(homedir(), 'Downloads')) {
   const found = await Promise.all(names.map(async n => ({ path: join(folder, n), info: await stat(join(folder, n)) })));
   return found.sort((a, b) => b.info.mtimeMs - a.info.mtimeMs)[0]?.path || null;
 }
+// The export's own end date says how current it is; a copied or re-saved file keeps it.
+export const workbookAge = (path, now = Date.now()) => {
+  const end = path?.match(/_(\d{4}-\d\d-\d\d)(?: ?\(\d+\))?\.xlsx$/)?.[1];
+  return end ? Math.max(0, Math.floor((now - Date.parse(end)) / day)) : null;
+};
+export function chooseRoute({ exportAgeDays, chrome, desktop, usedBefore }) {
+  if (!chrome) return 'install-chrome'; // Chrome also draws the images
+  if (exportAgeDays !== null && exportAgeDays <= 3) return 'use-export';
+  if (!desktop) return 'manual';
+  return usedBefore ? 'script' : 'offer-script';
+}
 export const nameFromWorkbook = path => path.match(/AggregateAnalytics_(.+?)_\d{4}-\d\d-\d\d_/)?.[1] || null;
 
 export async function readArchive(path, start, end) {
