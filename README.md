@@ -45,10 +45,10 @@ Only the second way includes your growth percentage and the split of reactions, 
 
 ## Add more of your year
 
-LinkedIn can take about 24 hours to prepare your full archive, so request it now and make your first card while you wait.
+Your full LinkedIn archive takes about 24 hours to arrive. Your agent opens the request page at the start, then makes your first card while you wait.
 
-1. Ask your agent to open the archive page, or go to **Settings → Data privacy → Get a copy of your data**. Request the larger archive.
-2. When LinkedIn emails you, download it to your Downloads folder.
+1. On the page that opens, choose the larger data archive and click **Request archive**.
+2. When LinkedIn emails you, download it to your Downloads folder and keep its name.
 3. Tell your agent: “My LinkedIn archive is ready. Update my Wrapped.”
 
 ## Make it yours

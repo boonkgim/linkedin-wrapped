@@ -5,7 +5,7 @@ import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { browserCheck, collect, Stop } from './collect.mjs';
-import { build, chooseRoute, countReposts, findArchive, findWorkbook, nameFromWorkbook, readArchive, readWorkbook, requireFullYear, workbookAge } from './metrics.mjs';
+import { archiveAge, build, chooseRoute, countReposts, findArchive, findWorkbook, nameFromWorkbook, readArchive, readWorkbook, requireFullYear, workbookAge } from './metrics.mjs';
 import { render } from './render.mjs';
 
 const { values: o } = parseArgs({ options: { out: { type: 'string' }, xlsx: { type: 'string' }, 'no-browser': { type: 'boolean' }, open: { type: 'string' }, check: { type: 'boolean' }, photo: { type: 'string' }, archive: { type: 'string' }, posts: { type: 'string' }, 'no-archive': { type: 'boolean' }, 'render-only': { type: 'boolean' }, reuse: { type: 'boolean' }, help: { type: 'boolean' } } });
@@ -26,8 +26,9 @@ if (o.help) {
   process.exit(0);
 }
 if (o.check) {
-  const file = await findWorkbook(), facts = { export: file, exportAgeDays: workbookAge(file), archive: await findArchive(), ...browserCheck() };
-  console.log(JSON.stringify({ route: chooseRoute(facts), ...facts }, null, 2));
+  const file = await findWorkbook(), archive = await findArchive(), age = archiveAge(archive);
+  const facts = { export: file, exportAgeDays: workbookAge(file), archive, archiveAgeDays: age, ...browserCheck() };
+  console.log(JSON.stringify({ route: chooseRoute(facts), requestArchive: age === null || age > 7, ...facts }, null, 2));
   process.exit(0);
 }
 // Hands the address to the operating system, exactly like clicking a link. Nothing is automated.

@@ -85,6 +85,11 @@ export const workbookAge = (path, now = Date.now()) => {
   const end = path?.match(/_(\d{4}-\d\d-\d\d)(?: ?\(\d+\))?\.xlsx$/)?.[1];
   return end ? Math.max(0, Math.floor((now - Date.parse(end)) / day)) : null;
 };
+// Archive names end in month-day-year, e.g. Complete_LinkedInDataExport_11-30-2026.zip
+export const archiveAge = (path, now = Date.now()) => {
+  const m = path?.match(/DataExport_(\d\d)-(\d\d)-(\d{4})/);
+  return m ? Math.max(0, Math.floor((now - Date.UTC(m[3], m[1] - 1, m[2])) / day)) : null;
+};
 export function chooseRoute({ exportAgeDays, chrome, desktop, usedBefore }) {
   if (!chrome) return 'install-chrome'; // Chrome also draws the images
   if (exportAgeDays !== null && exportAgeDays <= 3) return 'use-export';

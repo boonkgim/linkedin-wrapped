@@ -8,6 +8,20 @@ description: Make a LinkedIn year-in-review ("LinkedIn Wrapped") from the signed
 Produce an accurate, shareable recap with as little work for the user as possible.
 Every number comes from the scripts. The agent only writes words.
 
+## Start the archive request first
+
+Run `--check` (see below). If `requestArchive` is true, there is no archive or it is over a
+week old. LinkedIn takes about 24 hours to prepare one, so start the clock now:
+
+1. Run `--open archive`. It opens LinkedIn's download page in the user's usual browser.
+2. Ask them: "Please choose the larger data archive and click Request archive. LinkedIn will
+   email you in about 24 hours. Meanwhile I'll make your first card."
+3. Carry on without waiting. If they skip it, make the card anyway.
+
+The user makes the request themselves: the archive includes private messages and contacts.
+Finish by telling them to download it to Downloads, keep its name, and say "my archive is
+ready". Then get a fresh export and run again.
+
 ## Get the analytics
 
 Needs Node.js 20+ and Google Chrome, which also draws the images. On first use run
@@ -54,7 +68,7 @@ you a picture.
 Output goes to `linkedin-wrapped-output/`: `slides/*.png` (the last is the single summary
 card), `carousel.pdf` and `wrapped.json`. `-- --help` lists other options.
 
-Deliver the card first, then offer the extras: the archive, or a scan with
+Deliver the card, then offer a quicker extra: a scan with
 `get-linkedin-recent-activity` (`activity -- --authored-only --since <period start>`) followed
 by `-- --reuse --posts CSV`. The scan takes a few minutes and adds the publishing calendar,
 streak, reposts and themes. It may miss posts, so report its stopping reason. For themes,
@@ -66,10 +80,6 @@ The archive adds posting rhythm, comments written, new connections and LinkedIn'
 scores. The script uses the newest `Complete_LinkedInDataExport_*.zip` in Downloads, or
 `--archive PATH`. Tell the user which archive was used. `--no-archive` skips it.
 
-LinkedIn can take about 24 hours to prepare an archive, so never wait for it. Deliver the
-card first. Then say what the archive would add and that they can request the larger one
-under LinkedIn Settings → Data privacy → Get a copy of your data (`--open archive`). Do not request it for
-them. When it is in Downloads, run the same route again with a fresh export.
 The archive alone is not enough: it holds no impressions or followers.
 Use `-- --reuse` only to skip a new analytics download on the same day.
 

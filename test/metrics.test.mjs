@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { build, countReposts, parseCsv, readArchive, chooseRoute, requireFullYear, workbookAge } from '../scripts/metrics.mjs';
+import { archiveAge, build, countReposts, parseCsv, readArchive, chooseRoute, requireFullYear, workbookAge } from '../scripts/metrics.mjs';
 import { slides } from '../scripts/render.mjs';
 
 // All fixtures are fictional.
@@ -86,6 +86,8 @@ test('the route follows what the computer can do', () => {
   assert.equal(workbookAge('/x/AggregateAnalytics_Ada Example_2025-12-29_2026-12-28 (1).xlsx', now), 0);
   assert.equal(workbookAge('/x/AggregateAnalytics_Ada Example_2025-09-28_2026-09-27.xlsx', now), 92);
   assert.equal(workbookAge(null, now), null);
+  assert.equal(archiveAge('/x/Complete_LinkedInDataExport_11-30-2026.zip', now), 28);
+  assert.equal(archiveAge(null, now), null);
 });
 
 test('the export alone still makes a complete set', () => {
