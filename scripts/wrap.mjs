@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
+import { spawn } from 'node:child_process';
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,11 +8,12 @@ import { collect, Stop } from './collect.mjs';
 import { build, countReposts, findArchive, findWorkbook, nameFromWorkbook, readArchive, readWorkbook, requireFullYear } from './metrics.mjs';
 import { render } from './render.mjs';
 
-const { values: o } = parseArgs({ options: { out: { type: 'string' }, xlsx: { type: 'string' }, 'no-browser': { type: 'boolean' }, photo: { type: 'string' }, archive: { type: 'string' }, posts: { type: 'string' }, 'no-archive': { type: 'boolean' }, 'render-only': { type: 'boolean' }, reuse: { type: 'boolean' }, help: { type: 'boolean' } } });
+const { values: o } = parseArgs({ options: { out: { type: 'string' }, xlsx: { type: 'string' }, 'no-browser': { type: 'boolean' }, open: { type: 'string' }, photo: { type: 'string' }, archive: { type: 'string' }, posts: { type: 'string' }, 'no-archive': { type: 'boolean' }, 'render-only': { type: 'boolean' }, reuse: { type: 'boolean' }, help: { type: 'boolean' } } });
 if (o.help) {
   console.log(`node wrap.mjs [options]
   (none)            sign in if needed, download analytics, calculate, render
   --out DIR         output folder (default ./linkedin-wrapped-output)
+  --open PAGE       open a LinkedIn page in your usual browser, then stop: analytics or archive
   --no-browser      never open LinkedIn; use the newest AggregateAnalytics_*.xlsx in Downloads
   --xlsx FILE       the same, with a file you name
   --photo FILE      profile photo for the no-browser route
@@ -21,6 +23,16 @@ if (o.help) {
   --reuse           recalculate from the last download
   --render-only     redraw after editing story.json`);
   process.exit(0);
+}
+// Hands the address to the operating system, exactly like clicking a link. Nothing is automated.
+if (o.open) {
+  const url = { analytics: 'https://www.linkedin.com/analytics/creator/content/?metricType=IMPRESSIONS&timeRange=past_365_days', archive: 'https://www.linkedin.com/mypreferences/d/download-my-data' }[o.open];
+  if (!url) { console.error('Use --open analytics or --open archive.'); process.exit(1); }
+  const [command, ...args] = { darwin: ['open', url], win32: ['rundll32', 'url.dll,FileProtocolHandler', url] }[process.platform] || ['xdg-open', url];
+  const child = spawn(command, args, { detached: true, stdio: 'ignore' });
+  child.once('error', () => { console.log(JSON.stringify({ status: 'open-failed', url })); process.exit(1); });
+  child.once('spawn', () => { child.unref(); console.log(JSON.stringify({ status: 'opened', url })); process.exit(0); });
+  await new Promise(() => {});
 }
 const dir = resolve(process.env.INIT_CWD || '.', o.out || 'linkedin-wrapped-output');
 try {

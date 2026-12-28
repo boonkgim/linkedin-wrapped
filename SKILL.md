@@ -16,7 +16,7 @@ Needs Node.js 20+ and Google Chrome, which also draws the images. On first use r
 | | Easy: download it yourself | Fast: let the script do it |
 |---|---|---|
 | Suits | Most people, and anyone wary of automating LinkedIn | People happy to sign in to a separate Chrome window |
-| User does | About five clicks on LinkedIn | Signs in once, then nothing |
+| User does | Two clicks: Export, Confirm | Signs in once, then nothing |
 | First card | Today, from the analytics file | Today, in about 15 seconds |
 | Missing | Growth percentage; split of reactions, comments and saves | Nothing from LinkedIn's analytics page |
 
@@ -25,8 +25,8 @@ in front of them. Both routes accept the archive later.
 
 **Easy**
 
-1. The user opens LinkedIn → Analytics → Post impressions, chooses 365 days, then Export and Confirm.
-2. In the same visit they can request the larger archive (see below). It takes about 24 hours.
+1. Run `wrap -- --open analytics`. It opens the 365-day page in the user's usual browser. They click Export, then Confirm.
+2. If they want the extras, run `wrap -- --open archive`. They choose the larger archive and request it. It takes about 24 hours.
 3. Run the command. It takes the newest export in Downloads. Check the printed period is current.
 
 ```sh
@@ -61,7 +61,7 @@ scores. The script uses the newest `Complete_LinkedInDataExport_*.zip` in Downlo
 
 LinkedIn can take about 24 hours to prepare an archive, so never wait for it. Deliver the
 card first. Then say what the archive would add and that they can request the larger one
-under LinkedIn Settings → Data privacy → Get a copy of your data. Do not request it for
+under LinkedIn Settings → Data privacy → Get a copy of your data (`--open archive`). Do not request it for
 them. When it is in Downloads, run the same route again with a fresh export.
 The archive alone is not enough: it holds no impressions or followers.
 Use `-- --reuse` only to skip a new analytics download on the same day.

@@ -42,7 +42,7 @@ https://github.com/boonkgim/linkedin-wrapped
 
 **Easy**
 
-1. On LinkedIn, open **Analytics → Post impressions**, choose **365 days**, then **Export** and **Confirm**.
+1. Your agent opens the right LinkedIn page in your usual browser. Click **Export**, then **Confirm**.
 2. Tell your agent: “I’ve downloaded it. Make my Wrapped.”
 
 **Fast**
@@ -53,7 +53,7 @@ Tell your agent: “Use the fast way.” When Chrome opens, sign in yourself and
 
 LinkedIn can take about 24 hours to prepare your full archive, so request it now and make your first card while you wait.
 
-1. Open **Settings → Data privacy → Get a copy of your data** and request the larger archive.
+1. Ask your agent to open the archive page, or go to **Settings → Data privacy → Get a copy of your data**. Request the larger archive.
 2. When LinkedIn emails you, download it to your Downloads folder.
 3. Tell your agent: “My LinkedIn archive is ready. Update my Wrapped.”
 
