@@ -121,6 +121,32 @@ function readPage() {
   };
 }
 
+// The full ranking. Each count is read with its own post's words, so they cannot be mismatched.
+function readRanking() {
+  const idOf = a => a.getAttribute('href').match(/activity:(\d+)/)?.[1], links = [...document.querySelectorAll('a[href*="/analytics/post-summary/"]')], found = [];
+  for (const link of links) {
+    const id = idOf(link), count = link.innerText.match(/([\d,]+)\s*impressions/i);
+    if (!id || !count || found.some(p => p.activityId === id)) continue;
+    let card = link;
+    while (card.parentElement && !links.some(a => idOf(a) !== id && card.parentElement.contains(a))) card = card.parentElement;
+    const words = [...card.querySelectorAll('a[href*="/feed/update/"]')].map(a => a.innerText.trim()).find(t => t && !/^.{0,120} (re)?posted this\b/.test(t));
+    found.push({ activityId: id, impressions: Number(count[1].replaceAll(',', '')), text: words || '' });
+    if (found.length === 6) break;
+  }
+  return found;
+}
+
+// Nice-to-have pages: a problem here leaves a detail out instead of losing the export.
+async function extra(page, url, settled, read) {
+  try {
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    guard(page);
+    await settled(page).waitFor({ timeout: 15000 });
+    await page.waitForTimeout(1500);
+    return await page.evaluate(read);
+  } catch (error) { if (error instanceof Stop) throw error; return null; }
+}
+
 async function saveImage(context, url, file) {
   if (!url || !/^https:\/\/[^/]+\.licdn\.com\//.test(url)) return null;
   try {
@@ -159,6 +185,9 @@ async function attempt(dir) {
     log('Signed in. Exporting your analytics…');
     const workbook = await exportWorkbook(page, dir);
     const data = await page.evaluate(readPage);
+    // LinkedIn's percentage here compares total followers, not new ones.
+    data.followerGrowthPercent = (await extra(page, 'https://www.linkedin.com/analytics/creator/audience/?timeRange=past_365_days', p => p.getByText('vs. prior 365 days', { exact: true }).first(), readPage))?.changePercent ?? null;
+    data.ranking = await extra(page, 'https://www.linkedin.com/analytics/creator/top-posts/?metricType=IMPRESSIONS&timeRange=past_365_days', p => p.getByRole('button', { name: /^past 365 days/i }).first(), readRanking) || [];
     const photoThumb = await saveImage(context, data.photo, join(dir, 'photo.jpg'));
     const topThumb = await saveImage(context, data.topPosts[0]?.image, join(dir, 'top-post.jpg'));
     if (data.topPosts[0]?.image) {

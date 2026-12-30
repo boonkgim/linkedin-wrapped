@@ -9,7 +9,6 @@
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^6.0.1",
-    "fflate": "^0.8.4",
     "playwright": "1.65.2",
     "read-excel-file": "^5.8.0"
   },

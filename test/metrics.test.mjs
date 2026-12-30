@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { archiveAge, build, countReposts, parseCsv, readArchive, chooseRoute, requireFullYear, workbookAge } from '../scripts/metrics.mjs';
+import { audience, build, countReposts, parseCsv, chooseRoute, requireFullYear, workbookAge } from '../scripts/metrics.mjs';
 import { slides } from '../scripts/render.mjs';
 
 // All fixtures are fictional.
@@ -19,31 +16,12 @@ test('CSV keeps rows apart when quotes are escaped either way', () => {
   assert.equal(rows[2][1], 'a "quoted" word\nnext line');
 });
 
-test('archive counts stay inside the period and read only the listed files', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'linkedin-wrapped-'));
-  try {
-    await writeFile(join(dir, 'Shares.csv'), 'Date,ShareLink,ShareCommentary\n2026-03-02 12:00:00,x,"One"\n2026-03-03 12:00:00,x,"Two"\n2024-03-03 12:00:00,x,"Old"\n');
-    await writeFile(join(dir, 'Comments.csv'), 'Date,Link,Message\n2026-03-02 12:00:00,x,"\\"Yes\\""\n2026-03-04 12:00:00,x,ok\n');
-    await writeFile(join(dir, 'Connections.csv'), 'Notes:\n"A preamble"\n\nFirst Name,Last Name,Connected On\nAda,Example,05 Mar 2026\nBob,Example,05 Mar 2020\n');
-    await writeFile(join(dir, 'messages.csv'), 'must never be read');
-    const archive = await readArchive(dir, '2026-01-01', '2026-12-31');
-    assert.equal(archive.posts, 2); assert.equal(archive.commentsWritten, 2); assert.equal(archive.newConnections, 1);
-    assert.equal(archive.reactionsGiven, null); assert.equal(archive.through, '2026-03-04');
-    const data = build(book(), {}, archive);
-    assert.equal(data.rhythm.streak, 2); assert.equal(data.rhythm.basis, 'written');
-    // A feed scan knows when posts went live, so it replaces the archive's writing dates.
-    const both = build(book(), {}, archive, { total: 0, through: null, dates: ['2026-03-09'], texts: [] });
-    assert.equal(both.rhythm.basis, 'published'); assert.equal(both.rhythm.posts, 1); assert.equal(both.given.comments, 2);
-    assert.ok(!JSON.stringify(archive).includes('must never be read'));
-  } finally { await rm(dir, { recursive: true }); }
-});
-
 test('reposts come from per-post counts, never the yearly total', () => {
   const id = date => String(BigInt(Date.parse(date)) << 22n);
   const csv = `type,activityId,reposts,capturedAt\npost,${id('2026-03-02T12:00:00Z')},5,2026-06-01T00:00:00Z\npost,${id('2026-03-02T12:00:00Z')},5,2026-06-01T00:00:00Z\nrepost,${id('2026-03-05T12:00:00Z')},90,2026-06-01T00:00:00Z\npost,${id('2024-03-02T12:00:00Z')},7,2026-06-01T00:00:00Z\n`;
   assert.deepEqual(countReposts(csv, '2026-01-01', '2026-12-31'), { total: 5, through: '2026-06-01', dates: ['2026-03-02'], texts: [''] });
-  const data = build(book(), {}, null, countReposts(csv, '2026-01-01', '2026-12-31'));
-  assert.equal(data.rhythm.posts, 1); assert.equal(data.rhythm.basis, 'published'); assert.equal(data.rhythm.through, '2026-06-01');
+  const data = build(book(), {}, countReposts(csv, '2026-01-01', '2026-12-31'));
+  assert.equal(data.rhythm.posts, 1); assert.equal(data.rhythm.through, '2026-06-01');
   assert.ok(slides(data, {}, {}).some(s => s.name === 'rhythm'));
   assert.equal(build(book(), { reposts: 50 }).received.reposts, null);
 });
@@ -55,6 +33,21 @@ test('the top post keeps its text when its count moved after the page was read',
   assert.equal(build(b, page).top.text, 'Hello');
   page.topPosts[0].url = 'https://www.linkedin.com/feed/update/urn:li:share:7000000000000000000/';
   assert.equal(build(b, page).top.text, ''); // never another post's words
+});
+
+test('runners-up appear only when the ranking agrees on the biggest post', () => {
+  const b = book({ topByImpressions: [{ url: 'https://www.linkedin.com/posts/example_share-7400000000000000001-abcd', date: '2026-02-10', value: 4003 }] });
+  const topPosts = [{ activityId: '9', url: 'https://www.linkedin.com/feed/update/urn:li:share:7400000000000000001/', impressions: 4000, text: 'Hello' }];
+  const ranking = ['9', '8', '7', '6', '5', '4'].map((activityId, i) => ({ activityId, impressions: 4000 - i, text: `Post ${activityId}` }));
+  assert.deepEqual(build(b, { topPosts, ranking }).runnersUp.map(p => p.text), ['Post 8', 'Post 7', 'Post 6', 'Post 5']);
+  assert.deepEqual(build(b, { topPosts, ranking: ranking.slice(1) }).runnersUp, []);
+});
+
+test('the audience slide uses the largest group per category and skips tiny shares', () => {
+  const row = (kind, value, share) => ({ kind, value, share });
+  const rows = [row('Seniority', 'Entry', '15%'), row('Seniority', 'Senior', '34%'), row('Location', 'Oslo', '28%'), row('Industry', 'Design', 0.19), row('Job title', 'Founder', '< 1%')];
+  assert.deepEqual(audience(rows).groups.map(g => [g.value, g.percent]), [['Senior', 34], ['Oslo', 28], ['Design', 19]]);
+  assert.equal(audience(rows.slice(0, 3)), null);
 });
 
 test('stub months at either end are dropped, longer part months are flagged', () => {
@@ -86,8 +79,6 @@ test('the route follows what the computer can do', () => {
   assert.equal(workbookAge('/x/AggregateAnalytics_Ada Example_2025-12-29_2026-12-28 (1).xlsx', now), 0);
   assert.equal(workbookAge('/x/AggregateAnalytics_Ada Example_2025-09-28_2026-09-27.xlsx', now), 92);
   assert.equal(workbookAge(null, now), null);
-  assert.equal(archiveAge('/x/Complete_LinkedInDataExport_11-30-2026.zip', now), 28);
-  assert.equal(archiveAge(null, now), null);
 });
 
 test('the export alone still makes a complete set', () => {
@@ -95,6 +86,8 @@ test('the export alone still makes a complete set', () => {
   assert.equal(data.followers.gained, 7); assert.equal(data.rhythm, null);
   const names = slides(data, {}, {}).map(s => s.name);
   assert.deepEqual(names, ['cover', 'impressions', 'breakout', 'type', 'summary']);
+  const biggest = slides(data, {}, {}).find(s => s.name === 'breakout').html;
+  assert.ok(biggest.includes('10 February') && !biggest.includes('class="post"')); // no empty card without post text
 });
 
 test('post text and story wording cannot inject markup', () => {

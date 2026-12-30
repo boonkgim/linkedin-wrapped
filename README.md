@@ -16,8 +16,7 @@ The examples use invented data.
 
 | Source | Wait | What it shows |
 | --- | --- | --- |
-| **Your analytics** | None | Impressions, people reached, new followers and your biggest post |
-| **Your LinkedIn archive** (optional) | About 24 hours | When you wrote, comments you wrote and people you connected with |
+| **Your analytics** | None | Impressions, people reached, new followers, who follows you and your biggest post |
 | **A scan of your posts** (optional) with [get-linkedin-recent-activity](https://github.com/boonkgim/get-linkedin-recent-activity) | A few minutes | Your posting calendar, longest streak, reposts and themes |
 
 A script calculates every number. Your agent only helps with the words.
@@ -41,15 +40,7 @@ Your agent checks what your computer can do and offers the simplest way.
 | Your agent can open its own Chrome window | It downloads your analytics and a few extra details | Sign in once, then close the window |
 | Neither, or you’d rather do it yourself | It opens the right LinkedIn page | Click **Export**, then **Confirm** |
 
-Only the second way includes your growth percentage and the split of reactions, comments and saves. Keep your password and verification codes out of the chat.
-
-## Add more of your year
-
-Your full LinkedIn archive takes about 24 hours to arrive. Your agent opens the request page at the start, then makes your first card while you wait.
-
-1. On the page that opens, choose the larger data archive and click **Request archive**.
-2. When LinkedIn emails you, download it to your Downloads folder and keep its name.
-3. Tell your agent: “My LinkedIn archive is ready. Update my Wrapped.”
+Only the second way includes your growth percentages, your top five posts by title and the split of reactions, comments and saves. Keep your password and verification codes out of the chat.
 
 ## Make it yours
 
@@ -67,7 +58,7 @@ The skill is free under the [MIT licence](LICENSE). Your AI provider’s usual c
 
 **Where does my data go?**
 
-Files stay on your computer, including a separate Chrome sign-in profile. Anything your agent reads may go to your AI provider. From the archive, the script opens only your posts, comments, reactions, connections and LinkedIn’s topic scores for you. It never opens your messages.
+Files stay on your computer, including a separate Chrome sign-in profile. Anything your agent reads may go to your AI provider.
 
 **Is it safe for my LinkedIn account?**
 
@@ -76,10 +67,6 @@ Your agent only opens your own pages and posts nothing. LinkedIn restricts autom
 **Why are reposts missing?**
 
 LinkedIn’s yearly repost total can be far too low, so the skill leaves it out. The post scan adds reposts up one post at a time instead.
-
-**Can it show my LinkedIn credibility scores?**
-
-Only from some archives. LinkedIn changed how it presents these scores in downloads on 3 December 2026, and the skill has only been tested with an earlier archive. If it can’t read yours, it leaves that slide out.
 
 **What does it need?**
 
