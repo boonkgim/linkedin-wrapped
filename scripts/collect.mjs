@@ -6,6 +6,8 @@ import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { activityUrl, discoverProfile, saveActivityCsv, scanActivity } from './activity.mjs';
+import { postCoverage, readWorkbook, requireFullYear } from './metrics.mjs';
 
 const PAGE = 'https://www.linkedin.com/analytics/creator/content/?metricType=IMPRESSIONS&timeRange=past_365_days';
 const share = join(homedir(), '.local', 'share');
@@ -83,7 +85,7 @@ async function exportWorkbook(page, dir) {
 }
 
 // Runs in the page. LinkedIn's class names are generated, so this relies on labels, links and image kinds.
-function readPage() {
+export function readPage() {
   const text = document.body.innerText;
   const number = value => Number(value.replaceAll(',', ''));
   const after = label => { const m = text.match(new RegExp(`(?:^|\\n)${label}\\s*\\n+\\s*([\\d,]+)\\s*(?:\\n|$)`)); return m ? number(m[1]) : null; };
@@ -122,7 +124,7 @@ function readPage() {
 }
 
 // The full ranking. Each count is read with its own post's words, so they cannot be mismatched.
-function readRanking() {
+export function readRanking() {
   const idOf = a => a.getAttribute('href').match(/activity:(\d+)/)?.[1], links = [...document.querySelectorAll('a[href*="/analytics/post-summary/"]')], found = [];
   for (const link of links) {
     const id = idOf(link), count = link.innerText.match(/([\d,]+)\s*impressions/i);
@@ -147,12 +149,20 @@ async function extra(page, url, settled, read) {
   } catch (error) { if (error instanceof Stop) throw error; return null; }
 }
 
-async function saveImage(context, url, file) {
+const viaBrowser = context => async url => {
+  const r = await context.request.get(url, { timeout: 15000 });
+  return r.ok() && /^image\//.test(r.headers()['content-type'] || '') ? r.body() : null;
+};
+const viaFetch = async url => { // LinkedIn's image addresses are signed and need no sign-in
+  const r = await fetch(url, { signal: AbortSignal.timeout(15000), redirect: 'error' });
+  return r.ok && /^image\//.test(r.headers.get('content-type') || '') ? Buffer.from(await r.arrayBuffer()) : null;
+};
+async function saveImage(get, url, file) {
   if (!url || !/^https:\/\/[^/]+\.licdn\.com\//.test(url)) return null;
   try {
-    const response = await context.request.get(url, { timeout: 15000 });
-    if (!response.ok() || !/^image\//.test(response.headers()['content-type'] || '')) return null;
-    await writeFile(file, await response.body());
+    const response = await get(url);
+    if (!response) return null;
+    await writeFile(file, response);
     return file;
   } catch { return null; }
 }
@@ -162,8 +172,8 @@ async function largestImage(page, url, kind) {
   try {
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
     guard(page);
-    await page.locator('main img').first().waitFor({ timeout: 10000 });
-    await page.waitForTimeout(2500);
+    // Small copies often load first, so wait for a large one before settling for what is there.
+    await page.waitForFunction(source => [...document.querySelectorAll('main img')].some(i => new RegExp(source).test(i.currentSrc || i.src) && i.naturalWidth > 200), kind, { timeout: 10000 }).catch(() => {});
     return await page.evaluate(source => {
       const match = new RegExp(source);
       const found = [...document.querySelectorAll('main img')].filter(i => match.test(i.currentSrc || i.src));
@@ -176,45 +186,100 @@ async function largestImage(page, url, kind) {
   }
 }
 
-async function attempt(dir) {
+// LinkedIn sends /in/me/ to the signed-in member's own profile. The home page is the fallback.
+async function ownProfile(page) {
+  await page.goto('https://www.linkedin.com/in/me/', { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+  await page.waitForURL(url => /^\/in\/(?!me\/?$)[^/]+\/?$/.test(url.pathname), { timeout: 10000 }).catch(() => {});
+  const url = page.url();
+  try { if (!/\/in\/me\/?$/.test(new URL(url).pathname)) return { status: 'found', url: activityUrl(url.split(/[?#]/)[0]) }; } catch { /* not a profile page */ }
+  return discoverProfile(page);
+}
+
+// Reads the member's own posts for the calendar, streak, reposts and themes. Any problem leaves those out; the export is kept.
+export async function scanPosts(context, book, file) {
+  const page = await context.newPage();
+  try {
+    await page.route(/^https:\/\/[^/]+\.licdn\.com(?:.*\/playlist\/vid\/|\/.*mp4-|\/.*\.mp4(?:\?|$))/, route => route.abort()); // no video playback
+    const checkpoint = status => /^\/(checkpoint|challenge)/.test(pathOf(page)) ? 'verification-required' : status;
+    const own = await ownProfile(page);
+    if (own.status !== 'found') return { status: checkpoint(own.status), used: false, reason: own.reason };
+    // One day early: the scan and the export may use different time zones. Counting trims to the exact period.
+    const since = new Date(Date.parse(book.daily[0].date) - 86400000).toISOString().slice(0, 10);
+    const report = await scanActivity(page, own.url, { since, authoredOnly: true });
+    const coverage = postCoverage(report.status, report.items.map(i => i.date), book);
+    const summary = { status: checkpoint(report.status), posts: report.items.length, used: coverage.complete, ...(coverage.reason ? { reason: coverage.reason } : {}), ...(report.recovery ? { recovery: report.recovery } : {}) };
+    if (coverage.complete) await saveActivityCsv(report.items, { output: file, date: new Date(report.capturedAt), report });
+    return summary;
+  } catch (error) {
+    return { status: 'failed', used: false, reason: error.message.split('\n')[0] };
+  } finally { await page.close().catch(() => {}); }
+}
+
+async function attempt(dir, { scan }) {
   const context = await open();
   try {
     const page = context.pages()[0] || await context.newPage();
     await page.goto(PAGE, { waitUntil: 'domcontentloaded', timeout: 45000 });
     guard(page);
     log('Signed in. Exporting your analytics…');
-    const workbook = await exportWorkbook(page, dir);
+    const book = await readWorkbook(await exportWorkbook(page, dir));
+    requireFullYear(book);
     const data = await page.evaluate(readPage);
     // LinkedIn's percentage here compares total followers, not new ones.
     data.followerGrowthPercent = (await extra(page, 'https://www.linkedin.com/analytics/creator/audience/?timeRange=past_365_days', p => p.getByText('vs. prior 365 days', { exact: true }).first(), readPage))?.changePercent ?? null;
     data.ranking = await extra(page, 'https://www.linkedin.com/analytics/creator/top-posts/?metricType=IMPRESSIONS&timeRange=past_365_days', p => p.getByRole('button', { name: /^past 365 days/i }).first(), readRanking) || [];
-    const photoThumb = await saveImage(context, data.photo, join(dir, 'photo.jpg'));
-    const topThumb = await saveImage(context, data.topPosts[0]?.image, join(dir, 'top-post.jpg'));
+    const photoThumb = await saveImage(viaBrowser(context), data.photo, join(dir, 'photo.jpg'));
+    const topThumb = await saveImage(viaBrowser(context), data.topPosts[0]?.image, join(dir, 'top-post.jpg'));
     if (data.topPosts[0]?.image) {
       const big = await largestImage(page, data.topPosts[0].url, 'feedshare|article-cover|videocover|document-cover');
-      if (big?.width > 200) await saveImage(context, big.url, join(dir, 'top-post.jpg'));
+      if (big?.width > 200) await saveImage(viaBrowser(context), big.url, join(dir, 'top-post.jpg'));
     }
     // The signed-in member's own profile; the name check avoids picking up anyone else's photo.
     if (data.name) {
       const big = await largestImage(page, 'https://www.linkedin.com/in/me/', 'profile-displayphoto');
       const own = (await page.title().catch(() => '')).includes(data.name);
-      if (own && big?.width > 100) await saveImage(context, big.url, join(dir, 'photo.jpg'));
+      if (own && big?.width > 100) await saveImage(viaBrowser(context), big.url, join(dir, 'photo.jpg'));
     }
     data.photo = photoThumb && 'photo.jpg';
     data.topPosts.forEach((post, i) => { post.image = i === 0 && topThumb ? 'top-post.jpg' : null; });
     await writeFile(ready, '');
     data.capturedAt = new Date().toISOString();
     await writeFile(join(dir, 'page.json'), JSON.stringify(data, null, 2));
-    return { workbook, data };
+    if (!scan) return null;
+    log('Analytics saved. Reading your posts of the year; this can take up to ten minutes…');
+    return await scanPosts(context, book, join(dir, 'posts.csv'));
   } finally { await context.close(); }
 }
 
-export async function collect(dir) {
+// Reads the posts again and keeps the last analytics download.
+export async function rescan(dir) {
+  const book = await readWorkbook(join(dir, 'analytics.xlsx')), context = await open();
+  try { return await scanPosts(context, book, join(dir, 'posts.csv')); } finally { await context.close(); }
+}
+
+// Turns the file saved by the in-page scripts into the same page.json and posts.csv as an automatic run.
+export async function fromBrowser(dir, saved) {
+  const book = await readWorkbook(join(dir, 'analytics.xlsx'));
+  const data = { ...(saved.page || {}), topPosts: saved.page?.topPosts || [], followerGrowthPercent: saved.audience?.changePercent ?? null, ranking: saved.ranking || [] };
+  const own = data.name && saved.profile?.title?.includes(data.name);
+  data.photo = (own && await saveImage(viaFetch, saved.profile.photo, join(dir, 'photo.jpg')) || await saveImage(viaFetch, data.photo, join(dir, 'photo.jpg'))) ? 'photo.jpg' : null;
+  const image = await saveImage(viaFetch, saved.topImage, join(dir, 'top-post.jpg')) || await saveImage(viaFetch, data.topPosts[0]?.image, join(dir, 'top-post.jpg'));
+  data.topPosts.forEach((post, i) => { post.image = i === 0 && image ? 'top-post.jpg' : null; });
+  data.capturedAt = saved.capturedAt;
+  await writeFile(join(dir, 'page.json'), JSON.stringify(data, null, 2));
+  const { status = 'missing', items = [] } = saved.scan || {};
+  const dates = items.map(i => new Date(Number(BigInt(i.activityId) >> 22n)).toISOString().slice(0, 10));
+  const coverage = postCoverage(status, dates, book);
+  if (coverage.complete) await saveActivityCsv(items, { output: join(dir, 'posts.csv'), date: new Date(saved.capturedAt), report: { status } });
+  return { status, posts: items.length, used: coverage.complete, ...(coverage.reason ? { reason: coverage.reason } : {}) };
+}
+
+export async function collect(dir, options = { scan: true }) {
   await mkdir(profileDir, { recursive: true, mode: 0o700 });
   await mkdir(dir, { recursive: true });
-  try { return await attempt(dir); } catch (error) {
+  try { return await attempt(dir, options); } catch (error) {
     if (error.status !== 'sign-in-required') throw error;
     await signIn();
-    return attempt(dir);
+    return attempt(dir, options);
   }
 }

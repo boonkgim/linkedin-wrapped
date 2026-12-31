@@ -57,11 +57,22 @@ export function parseCsv(text) {
   return rows;
 }
 // For people who export by hand: LinkedIn names the file AggregateAnalytics_<name>_<start>_<end>.xlsx.
-export async function findWorkbook(folder = join(homedir(), 'Downloads')) {
+export async function findWorkbook(folder = join(homedir(), 'Downloads'), pattern = /^AggregateAnalytics_.*\.xlsx$/i) {
   if (!existsSync(folder)) return null;
-  const names = (await readdir(folder)).filter(n => /^AggregateAnalytics_.*\.xlsx$/i.test(n));
+  const names = (await readdir(folder)).filter(n => pattern.test(n));
   const found = await Promise.all(names.map(async n => ({ path: join(folder, n), info: await stat(join(folder, n)) })));
   return found.sort((a, b) => b.info.mtimeMs - a.info.mtimeMs)[0]?.path || null;
+}
+// Waits for an export that arrives after `since` and has finished downloading (two equal, non-empty sizes).
+export async function waitForWorkbook(since, { folder, timeout = 20 * 60000, every = 1500, pattern } = {}) {
+  let last = null;
+  for (const end = Date.now() + timeout; Date.now() < end; await new Promise(r => setTimeout(r, every))) {
+    const path = await findWorkbook(folder, pattern), info = path && await stat(path).catch(() => null);
+    const now = info && info.mtimeMs >= since - 2000 && info.size ? `${path}:${info.size}` : null;
+    if (now && now === last) return path;
+    last = now;
+  }
+  return null;
 }
 // The export's own end date says how current it is; a copied or re-saved file keeps it.
 export const workbookAge = (path, now = Date.now()) => {
@@ -70,9 +81,18 @@ export const workbookAge = (path, now = Date.now()) => {
 };
 export function chooseRoute({ exportAgeDays, chrome, desktop, usedBefore }) {
   if (!chrome) return 'install-chrome'; // Chrome also draws the images
-  if (exportAgeDays !== null && exportAgeDays <= 3) return 'use-export';
-  if (!desktop) return 'manual';
-  return usedBefore ? 'script' : 'offer-script';
+  if (desktop) return usedBefore ? 'automatic' : 'automatic-after-sign-in'; // gives more than an export alone
+  return exportAgeDays !== null && exportAgeDays <= 3 ? 'use-export' : 'manual';
+}
+
+// A scan that stopped early would put too low a post count on a slide, so it must reach back to the start of the period.
+// A feed that simply stops loading looks the same as a short history; the export's own top posts tell them apart.
+export function postCoverage(status, dates, book) {
+  if (status === 'reached-start') return { complete: true };
+  if (status !== 'no-more-loaded') return { complete: false, reason: `the scan stopped early (${status})` };
+  const oldest = [...dates].sort()[0], start = book.daily[0].date;
+  const missed = [...book.topByImpressions, ...book.topByEngagements].filter(p => p.date >= start && (!oldest || Date.parse(p.date) < Date.parse(oldest) - day));
+  return missed.length ? { complete: false, reason: `the feed stopped loading at ${oldest || 'the first post'}, but the export has earlier posts` } : { complete: true };
 }
 export const nameFromWorkbook = path => path.match(/AggregateAnalytics_(.+?)_\d{4}-\d\d-\d\d_/)?.[1] || null;
 
@@ -82,7 +102,7 @@ export function countReposts(csv, start, end) {
   const rows = parseCsv(csv.replace(/^\uFEFF/, '')), at = name => rows[0].indexOf(name);
   const id = Math.max(at('activityId'), at('activity_id')), count = at('reposts'), kind = at('type'), text = Math.max(at('content'), at('opening')), captured = Math.max(at('capturedAt'), at('captured_at'));
   if (id < 0 || count < 0) throw new Error('The posts CSV needs activityId and reposts columns.');
-  const seen = new Set(), dates = [], texts = []; let total = 0, through = '';
+  const seen = new Set(), dates = [], texts = []; let total = 0, counted = 0, through = '';
   for (const r of rows.slice(1)) {
     if (!/^\d{15,}$/.test(r[id] || '') || seen.has(r[id]) || r[kind] === 'repost') continue;
     seen.add(r[id]);
@@ -90,10 +110,11 @@ export function countReposts(csv, start, end) {
     const date = iso(new Date(at - new Date(at).getTimezoneOffset() * 60000));
     if (date < start || date > end) continue;
     if (!/^[\d,]*$/.test(r[count])) throw new Error(`Unreadable repost count "${r[count]}" in the posts CSV.`);
-    total += num(r[count]); dates.push(date); texts.push(r[text] || '');
+    total += num(r[count]); if (r[count]) counted++; dates.push(date); texts.push(r[text] || '');
     if ((r[captured] || '').slice(0, 10) > through) through = r[captured].slice(0, 10);
   }
-  return { total, through: through && through < end ? through : null, dates, texts };
+  // No readable count at all means unknown, not zero.
+  return { total: counted ? total : null, through: through && through < end ? through : null, dates, texts };
 }
 
 export function build(book, page = {}, posts = null) {

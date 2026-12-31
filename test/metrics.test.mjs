@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { audience, build, countReposts, parseCsv, chooseRoute, requireFullYear, workbookAge } from '../scripts/metrics.mjs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { audience, build, countReposts, parseCsv, postCoverage, chooseRoute, requireFullYear, waitForWorkbook, workbookAge } from '../scripts/metrics.mjs';
 import { slides } from '../scripts/render.mjs';
 
 // All fixtures are fictional.
@@ -67,13 +70,13 @@ test('a 7-day export is refused', () => {
   assert.doesNotThrow(() => requireFullYear(book()));
 });
 
-test('the route follows what the computer can do', () => {
+test('the route is automatic wherever Chrome can open, otherwise it is the two clicks', () => {
   const can = { exportAgeDays: null, chrome: true, desktop: true, usedBefore: false };
-  assert.equal(chooseRoute(can), 'offer-script');
-  assert.equal(chooseRoute({ ...can, usedBefore: true }), 'script');
-  assert.equal(chooseRoute({ ...can, exportAgeDays: 1 }), 'use-export');
-  assert.equal(chooseRoute({ ...can, exportAgeDays: 90 }), 'offer-script');
+  assert.equal(chooseRoute(can), 'automatic-after-sign-in');
+  assert.equal(chooseRoute({ ...can, usedBefore: true, exportAgeDays: 1 }), 'automatic');
   assert.equal(chooseRoute({ ...can, desktop: false }), 'manual');
+  assert.equal(chooseRoute({ ...can, desktop: false, exportAgeDays: 1 }), 'use-export');
+  assert.equal(chooseRoute({ ...can, desktop: false, exportAgeDays: 90 }), 'manual');
   assert.equal(chooseRoute({ ...can, chrome: false, exportAgeDays: 1 }), 'install-chrome');
   const now = Date.parse('2026-12-28T10:00:00Z');
   assert.equal(workbookAge('/x/AggregateAnalytics_Ada Example_2025-12-29_2026-12-28 (1).xlsx', now), 0);
@@ -94,4 +97,32 @@ test('post text and story wording cannot inject markup', () => {
   const data = build(book(), { name: '<img src=x>' });
   const html = slides(data, { topPostLine: '<script>alert(1)</script>' }, {}).map(s => s.html).join('');
   assert.ok(!html.includes('<script>') && !html.includes('<img src=x>'));
+});
+
+test('a post scan counts only when it reaches back to the start of the period', () => {
+  const b = book(); // top post dated 2026-02-10
+  assert.equal(postCoverage('reached-start', [], b).complete, true);
+  assert.equal(postCoverage('no-more-loaded', ['2026-06-01', '2026-02-10'], b).complete, true);
+  assert.equal(postCoverage('no-more-loaded', ['2026-06-01'], b).complete, false);
+  assert.equal(postCoverage('no-more-loaded', [], b).complete, false);
+  for (const status of ['time-limit', 'browser-crashed', 'sign-in-required', 'ui-change-suspected']) assert.equal(postCoverage(status, ['2026-01-01'], b).complete, false);
+});
+
+test('two clicks: an older export is ignored and a new one is used once it has finished', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'downloads-'));
+  try {
+    await writeFile(join(folder, 'AggregateAnalytics_Ada_2025-01-01_2025-12-31.xlsx'), 'old');
+    const since = Date.now() + 5000; // the file above now counts as older
+    assert.equal(await waitForWorkbook(since, { folder, timeout: 60, every: 10 }), null);
+    const file = join(folder, 'AggregateAnalytics_Ada_2026-01-01_2026-12-31.xlsx');
+    await writeFile(file, ''); // browsers can create the file before filling it
+    setTimeout(() => writeFile(file, 'new'), 60);
+    assert.equal(await waitForWorkbook(Date.now(), { folder, timeout: 2000, every: 20 }), file);
+  } finally { await rm(folder, { recursive: true }); }
+});
+
+test('a scan without any readable repost count leaves reposts out', () => {
+  const id = String(BigInt(Date.parse('2026-03-02T12:00:00Z')) << 22n);
+  const counted = countReposts(`activityId,reposts\n${id},\n`, '2026-01-01', '2026-12-31');
+  assert.equal(counted.total, null); assert.equal(counted.dates.length, 1);
 });
